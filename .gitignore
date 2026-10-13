@@ -1,0 +1,60 @@
+# Virtual environments
+venv/
+.venv/
+env/
+ENV/
+
+# Python cache / build
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+build/
+dist/
+pip-wheel-metadata/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# ML models / weights (ml4 / .pt)
+ml4/
+*.ml4
+*.pt
+*.pth
+*.onnx
+*.joblib
+*.pkl
+
+# Keypoints data
+keypoints/
+*.npz
+
+# Coach / prediction JSON outputs
+*_coach.json
+*.json
+
+# Artifacts & results
+artifacts/
+*.csv
+
+# Videos
+*.mp4
+*.avi
+*.mov
+
+# Environment / secrets
+.env
+.env.*
+
+# IDE / editors
+.vscode/
+.idea/
+*.swp
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
