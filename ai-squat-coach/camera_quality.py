@@ -44,11 +44,20 @@ def check_camera_quality(landmarks, width, height, frame=None, allow_front=False
     if frame is not None and getattr(frame, "size", 0) > 0:
         try:
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if len(frame.shape) == 3 else frame
-            brightness = float(np.mean(gray))
+            # Normaliser la résolution pour un calcul de variance laplacienne cohérent
+            # quelle que soit la résolution d'entrée (4K, 1080p, 720p, etc.)
+            h_g, w_g = gray.shape[:2]
+            if max(h_g, w_g) > 640:
+                scale = 640.0 / max(h_g, w_g)
+                gray_std = cv2.resize(gray, (int(w_g * scale), int(h_g * scale)))
+            else:
+                gray_std = gray
+
+            brightness = float(np.mean(gray_std))
             if brightness < 38.0 or brightness > 248.0:
                 return False, "Améliore légèrement l'éclairage pour que je puisse analyser ton mouvement."
 
-            blur_variance = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+            blur_variance = float(cv2.Laplacian(gray_std, cv2.CV_64F).var())
             if blur_variance < 18.0:
                 return False, "Améliore légèrement l'éclairage pour que je puisse analyser ton mouvement."
         except Exception:

@@ -423,8 +423,12 @@ else:
                     )
 
                 else:
+                    fps_val = cap.get(cv2.CAP_PROP_FPS)
+                    if not fps_val or fps_val <= 0 or np.isnan(fps_val):
+                        fps_val = 30.0
+
                     detector = PoseDetector()
-                    validator = RepValidator()
+                    validator = RepValidator(fps=float(fps_val))
 
                     preview = st.empty()
                     m1, m2, m3, m4 = st.columns(4)
@@ -449,6 +453,12 @@ else:
 
                         frame_number += 1
                         height, width = frame.shape[:2]
+
+                        # Normalisation de la résolution pour fluidifier le traitement (max 720p)
+                        if height > 720:
+                            scale = 720.0 / height
+                            frame = cv2.resize(frame, (int(width * scale), 720))
+                            height, width = frame.shape[:2]
 
                         landmarks = detector.detect(frame)
 
