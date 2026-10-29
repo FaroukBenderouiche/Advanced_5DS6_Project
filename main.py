@@ -80,7 +80,7 @@ def classify_exercise(kp, fps, model_path="models/exercise_classifier.joblib", m
 
 def analyze_form(video_path, exercise, view, kp, fps, stride,
                  coach_artifacts="artifacts/form_model.joblib", 
-                 yolo_weights="yolo11m-pose.pt", show=False):
+                 yolo_weights="yolo11m-pose.pt", show=False, enable_voice=False, correction_video=None):
     """Run AI coach analysis on the video."""
     print(f"\n[Pipeline] Step 3: Analyzing form with AI Coach...")
     
@@ -112,7 +112,7 @@ def analyze_form(video_path, exercise, view, kp, fps, stride,
     
     print(f"\n[Pipeline] Step 4: Rendering annotated video...")
     render(video_path, out_video, kp, stride, result, S, reps, 
-           art["primary"][exercise], show)
+           art["primary"][exercise], show, enable_voice, correction_video)
     
     # Save JSON
     out_json.write_text(json.dumps(result, indent=2))
@@ -170,6 +170,10 @@ Examples:
                        help="Minimum confidence for exercise classification")
     parser.add_argument("--show", action="store_true",
                        help="Display annotated video while processing")
+    parser.add_argument("--voice", action="store_true",
+                       help="Enable voice feedback for corrections")
+    parser.add_argument("--correction-video", default=None,
+                       help="Path to correction video to display alongside")
     parser.add_argument("--no-cache", action="store_true",
                        help="Recompute keypoints even if cache exists")
     
@@ -199,7 +203,7 @@ Examples:
         # Step 3: Analyze form with coach
         result, out_video, out_json = analyze_form(
             str(video_path), exercise, args.view, kp, fps, stride,
-            args.coach_artifacts, args.yolo_weights, args.show
+            args.coach_artifacts, args.yolo_weights, args.show, args.voice, args.correction_video
         )
         
         # Step 4: Print results
