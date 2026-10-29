@@ -255,7 +255,8 @@ def analyze_region(name, kp, fps, exercise, view_spec, equipment_arg):
     correct = enough and share >= CORRECT_SHARE
     first_view = parse_views(view_spec, fps, n)[0][2]
     equipment = equipment_arg or prof["equipment"][first_view]
-    recs = recommend(prof["rec_key"], equipment, prof["rec_emphasis"], prof["current"].get(equipment)) if correct else []
+    recs_all = recommend(prof["rec_key"], equipment, prof["rec_emphasis"], prof["current"].get(equipment))
+    recs = recs_all if correct else []
     if correct:
         print(f"[{name}] Verdict: form CORRECT ({share:.0%} good). Similar exercises to try next:")
         for i, r in enumerate(recs, 1):
@@ -263,9 +264,10 @@ def analyze_region(name, kp, fps, exercise, view_spec, equipment_arg):
     else:
         print(f"[{name}] Verdict: form NOT yet correct ({share:.0%} good, need {CORRECT_SHARE:.0%}) - "
               "no new exercise suggested, fix the form first.")
-    return dict(name=name, status=status, reason=reason, hud=hud, kp=kp, recs=recs,
+    return dict(name=name, status=status, reason=reason, hud=hud, kp=kp, recs=recs, recs_all=recs_all,
+                share=share, correct=correct, unit=unit, scenes=scenes,
                 report=dict(exercise=exercise, scenes=scenes, form_share=round(share, 3), unit=unit,
-                            form_correct=correct, equipment=equipment, recommendations=recs))
+                            form_correct=correct, equipment=equipment, recommendations=recs_all))
 
 
 def voice_cues(status, reason, raw_fps):
@@ -277,6 +279,60 @@ def voice_cues(status, reason, raw_fps):
             if (starts and t - last >= 2.0) or (not starts and t - last >= 4.0):
                 ev.append((t, VOICE_TEXT[reason[k]])); last = t
     return ev
+
+
+FAULT_ADVICE = {
+    "short_rom": "Range of motion too small", "not_deep_enough": "Arm not lowered deep enough",
+    "not_full_extension": "Arm not fully extended at the top", "elbow_flare": "Elbow drifting away from the head",
+    "elbow_forward": "Elbow drifting forward", "trunk_swing": "Body swinging (momentum)",
+    "curl_flare": "Elbows flaring away from the body", "short_curl": "Curl not reaching the top",
+    "not_lowered": "Arm not lowered fully",
+}
+
+
+def write_report(path, video, exercise, results, raw_fps):
+    """Self-contained HTML report: verdict, faults with timestamps, similar exercises."""
+    from html import escape as E
+    from datetime import datetime
+    title = PROFILES[exercise]["title"].title()
+    parts = []
+    for r in results:
+        faults = {}
+        for k, (st, why) in enumerate(zip(r["status"], r["reason"])):
+            if st == "red" and why:
+                f = faults.setdefault(why, [0, k * STRIDE / raw_fps, k * STRIDE / raw_fps])
+                f[0] += 1; f[2] = k * STRIDE / raw_fps
+        frows = "".join(
+            f"<tr><td>{E(FAULT_ADVICE[w])}</td><td>{E(VOICE_TEXT[w])}</td><td>{v[1]:.1f}s - {v[2]:.1f}s</td>"
+            f"<td>{v[0] * STRIDE / raw_fps:.1f}s</td></tr>" for w, v in sorted(faults.items(), key=lambda x: -x[1][0]))
+        reps = ""
+        for sc in r["scenes"]:
+            for e in sc.get("reps", []):
+                reps += (f"<tr><td>{e['idx'] + 1}</td><td>{e['rom']}</td><td>{e['vmin']}</td><td>{e['vmax']}</td>"
+                         f"<td class={'ok' if e['ok'] else 'bad'}>{'OK' if e['ok'] else E(', '.join(VOICE_TEXT[x] for x in e['reasons']))}</td></tr>")
+        views = ", ".join(f"{sc['view']} ({sc['ok']}/{sc['total']} {sc['unit']} good)" for sc in r["scenes"])
+        cls, verdict = ("ok", "FORM CORRECT") if r["correct"] else ("bad", "FORM NEEDS WORK")
+        recs = "".join(f"<tr><td>{i}</td><td><b>{E(x['name'])}</b></td><td>{E(x['equipment'].replace('_', ' '))}</td>"
+                       f"<td>{E(x['level'])}</td><td>{E(x['why'])}</td></tr>" for i, x in enumerate(r["recs_all"], 1))
+        note = ("You performed this exercise correctly - progress with these similar exercises:" if r["correct"] else
+                "Fix the faults above first. These similar exercises are for after your form is correct:")
+        parts.append(f"""<h2>Clip: {E(r['name'])}</h2>
+<p class="{cls} big">{verdict} - {r['share']:.0%} good ({E(views)})</p>
+<h3>Detected faults</h3>{('<table><tr><th>Fault</th><th>Voice instruction</th><th>When</th><th>Total time</th></tr>' + frows + '</table>') if frows else '<p class=ok>No fault detected.</p>'}
+{('<h3>Repetitions</h3><table><tr><th>#</th><th>ROM (deg)</th><th>Min angle</th><th>Max angle</th><th>Result</th></tr>' + reps + '</table>') if reps else ''}
+<h3>Similar exercises</h3><p>{note}</p>
+<table><tr><th>#</th><th>Exercise</th><th>Equipment</th><th>Level</th><th>Why</th></tr>{recs}</table>""")
+    html = f"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{E(title)} report</title><style>
+body{{font:15px system-ui,sans-serif;max-width:860px;margin:24px auto;padding:0 16px;color:#222}}
+table{{border-collapse:collapse;width:100%;margin:8px 0 16px}}th,td{{border:1px solid #ccc;padding:6px 8px;text-align:left}}
+th{{background:#f0f0f0}}.ok{{color:#1a8f3a;font-weight:600}}.bad{{color:#d11;font-weight:600}}.big{{font-size:18px}}
+.meta{{color:#666}}@media(prefers-color-scheme:dark){{body{{background:#161616;color:#eee}}th{{background:#2a2a2a}}td,th{{border-color:#444}}}}
+</style><h1>{E(title)} - Form Analysis Report</h1>
+<p class="meta">Video: {E(video)} - generated {datetime.now():%Y-%m-%d %H:%M} - deterministic agent (YOLO-Pose keypoints + geometric rules, no LLM)</p>
+{''.join(parts)}
+<p class="meta">Limits: rule thresholds were calibrated on a small number of clips; use as coaching guidance, not a medical assessment.</p></html>"""
+    Path(path).write_text(html, encoding="utf-8")
 
 
 # ------------------------------ main ------------------------------
@@ -351,6 +407,9 @@ def main():
         regions={r["name"]: r["report"] for r in results},
         voice_events=[(round(t, 2), txt) for t, txt in voice_events]), indent=2))
     print("Saved report:", report_json)
+    report_html = out_dir / f"{stem}_report.html"
+    write_report(report_html, video.name, args.exercise, results, raw_fps)
+    print("Saved HTML report with similar exercises:", report_html)
 
     # --- render ---
     cap = cv2.VideoCapture(str(video))
