@@ -66,11 +66,13 @@ def pick_person(res, prev_center):
 
 
 def extract_keypoints(video_path, weights=DEFAULT_WEIGHTS, stride=FRAME_STRIDE):
-    import cv2, torch
+    import cv2
     from ultralytics import YOLO
-    device = 0 if torch.cuda.is_available() else "cpu"
+    from device import select_device
+    _, device = select_device()
     print(f"[coach] YOLO weights: {weights} | device: {device}")
     yolo = YOLO(weights)
+    yolo.to(device)
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
         sys.exit(f"Cannot open video: {video_path}")

@@ -1,10 +1,13 @@
 import cv2, numpy as np
 from ultralytics import YOLO
+from device import select_device
 
 VIDEO_IN = "lunge.mp4"          # your uploaded video
 VIDEO_OUT = "squat_result.mp4"  # annotated output
 
+_, DEVICE = select_device()
 model = YOLO("yolo11n-pose.pt")
+model.to(DEVICE)
 cap = cv2.VideoCapture(VIDEO_IN)
 
 fps = cap.get(cv2.CAP_PROP_FPS) or 30
@@ -28,7 +31,7 @@ while cap.isOpened():
     ok, frame = cap.read()
     if not ok:
         break
-    r = model(frame, verbose=False)[0]
+    r = model(frame, device=DEVICE, verbose=False)[0]
     annotated = r.plot()
 
     if r.keypoints is not None and len(r.keypoints.xy):
