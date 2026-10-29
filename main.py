@@ -81,8 +81,67 @@ def classify_exercise(kp, fps, model_path="models/exercise_classifier.joblib", m
 def analyze_form(video_path, exercise, view, kp, fps, stride,
                  coach_artifacts="artifacts/form_model.joblib", 
                  yolo_weights="yolo11m-pose.pt", show=False, enable_voice=False, correction_video=None):
+                 yolo_weights="yolo11m-pose.pt", show=False, voice=False):
     """Run AI coach analysis on the video."""
     print(f"\n[Pipeline] Step 3: Analyzing form with AI Coach...")
+
+    if exercise == "bicep_curl":
+        from bicep_curl.analysis import analyze_video_keypoints
+        from bicep_curl.features import compute_bicep_signals
+        from bicep_curl.rep_analysis import segment_bicep_reps
+        from bicep_curl.preview import render_bicep_curl
+
+        bicep_artifacts = Path("artifacts/bicep_curl/form_model.joblib")
+        artifact = None
+        if bicep_artifacts.exists():
+            artifact = joblib.load(bicep_artifacts)
+        result = analyze_video_keypoints(kp, fps, view, artifact)
+        vid = Path(video_path)
+        out_video = vid.with_name(vid.stem + "_coach.mp4")
+        out_json = out_video.with_suffix(".json")
+        signals, _ = compute_bicep_signals(kp)
+        bicep_reps = segment_bicep_reps(signals["elbow_angle"], fps)
+        render_bicep_curl(
+            video_path, out_video, kp, stride, result,
+            signals, bicep_reps, view, show,
+        )
+        out_json.write_text(json.dumps(result, indent=2))
+        print(f"✓ Advanced bicep curl analysis complete")
+        print(f"  Score: {result['overall_score']}/100")
+        print(f"  Reps detected: {result['n_reps']}")
+        print(f"✓ Saved annotated video: {out_video}")
+        print(f"✓ Saved results: {out_json}")
+        return result, out_video, out_json
+
+    if exercise == "push_up":
+        from push_up.analysis import analyze_video_keypoints
+        from push_up.features import compute_push_up_signals, segment_push_up_reps
+        from push_up.preview import render_push_up
+
+        push_artifacts = Path("artifacts/push_up/form_model.joblib")
+        artifact = joblib.load(push_artifacts) if push_artifacts.exists() else None
+        result = analyze_video_keypoints(kp, fps, view, artifact)
+        vid = Path(video_path)
+        out_video = vid.with_name(vid.stem + "_coach.mp4")
+        out_json = out_video.with_suffix(".json")
+        signals, _ = compute_push_up_signals(kp)
+        push_reps = segment_push_up_reps(signals["elbow_angle"], fps)
+        if voice:
+            from push_up.preview import render_push_up_voice
+            render_push_up_voice(
+                video_path, out_video, kp, stride, result, signals, view, artifact, show
+            )
+        else:
+            render_push_up(video_path, out_video, kp, stride, result, signals, push_reps, view, show)
+        out_json.write_text(json.dumps(result, indent=2))
+        print(f"✓ Advanced push-up analysis complete")
+        print(f"  Score: {result['overall_score']}/100")
+        print(f"  Reps detected: {result['n_reps']}")
+        print(f"  Classification: {result['predicted_label']} (p_good={result['p_good']:.3f}, threshold={result['classification_threshold']:.2f})")
+        print(f"  Analysis confidence: {result['analysis_confidence']}")
+        print(f"✓ Saved annotated video: {out_video}")
+        print(f"✓ Saved results: {out_json}")
+        return result, out_video, out_json
     
     # Import coach functions
     from coach import load_artifacts, analyze, render
@@ -128,7 +187,8 @@ def print_results(result):
     print("FORM ANALYSIS RESULTS")
     print("="*60)
     print(f"Exercise: {result['exercise']} ({result['view']} view)")
-    print(f"Form Score: {result['score']}/100")
+    score = result.get("score", result.get("overall_score", 0))
+    print(f"Form Score: {score}/100")
     print(f"  - P(good form): {result['p_good']:.1%}")
     print(f"  - ROM score: {result['rom_score']:.1%}")
     print(f"\nReps Detected: {result['n_reps']}")
@@ -140,7 +200,7 @@ def print_results(result):
     
     print("\nFeedback:")
     for msg in result['feedback']:
-        print(f"  • {msg}")
+        print(f"  • {msg.get('recommendation', msg) if isinstance(msg, dict) else msg}")
     print("="*60 + "\n")
 
 
@@ -174,6 +234,7 @@ Examples:
                        help="Enable voice feedback for corrections")
     parser.add_argument("--correction-video", default=None,
                        help="Path to correction video to display alongside")
+                       help="Enable causal, non-blocking voice coaching for push-ups")
     parser.add_argument("--no-cache", action="store_true",
                        help="Recompute keypoints even if cache exists")
     parser.add_argument("--agent", choices=["ml", "rules"], default="ml",
@@ -223,7 +284,7 @@ Examples:
         # Step 3: Analyze form with coach
         result, out_video, out_json = analyze_form(
             str(video_path), exercise, args.view, kp, fps, stride,
-            args.coach_artifacts, args.yolo_weights, args.show, args.voice, args.correction_video
+            args.coach_artifacts, args.yolo_weights, args.show, args.voice
         )
         
         # Step 4: Print results

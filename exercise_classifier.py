@@ -133,10 +133,12 @@ def exercise_features(kp, fps):
 # ------------------------- YOLO keypoint extraction -------------------------
 def load_yolo(weights):
     global yolo_fast, DEVICE, HALF
-    import torch
     from ultralytics import YOLO
-    DEVICE = 0 if torch.cuda.is_available() else "cpu"; HALF = DEVICE != "cpu"
+    from device import select_device
+    _, DEVICE = select_device()
+    HALF = DEVICE != "cpu"
     yolo_fast = YOLO(weights)
+    yolo_fast.to(DEVICE)
 
 def pick_person(res, prev_center):
     if res.boxes is None or len(res.boxes) == 0: return None
