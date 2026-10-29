@@ -387,7 +387,13 @@ def main():
         sys.exit(f"Unknown exercise '{a.exercise}'. The model was trained on: {', '.join(exercises)}")
 
     vid = Path(a.video)
-    cache = vid.with_name(vid.stem + f".kp_{Path(a.weights).stem}.npz")
+    
+    # Create results directory if it doesn't exist
+    results_dir = Path(__file__).parent / "results"
+    results_dir.mkdir(exist_ok=True)
+    
+    # Save cache in results folder
+    cache = results_dir / f"{vid.stem}.kp_{Path(a.weights).stem}.npz"
     if cache.exists() and not a.no_cache:
         z = np.load(cache)
         kp, eff_fps = z["kp"], float(z["fps"])
@@ -397,7 +403,11 @@ def main():
         np.savez_compressed(cache, kp=kp, fps=eff_fps)
     result, S, reps = analyze(kp, eff_fps, art, a.exercise, a.view)
 
-    out_video = Path(a.out) if a.out else vid.with_name(vid.stem + "_coach.mp4")
+    # Save outputs in results folder
+    if a.out:
+        out_video = Path(a.out)
+    else:
+        out_video = results_dir / f"{vid.stem}_coach.mp4"
     out_json = out_video.with_suffix(".json")
     render(a.video, out_video, kp, FRAME_STRIDE, result, S, reps, art["primary"][a.exercise], a.show)
     out_json.write_text(json.dumps(result, indent=2))
