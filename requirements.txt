@@ -5,3 +5,4 @@ scipy
 pandas
 joblib
 scikit-learn==1.7.2
+pyttsx3
