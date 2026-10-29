@@ -47,6 +47,36 @@ MESSAGES = {   # feature: (message if LOWER than good reps, message if HIGHER)
     "body_line_mean":  ("Hips are sagging or piking. Keep a straight body line.", ""),
 }
 
+# Voice feedback messages (shorter for TTS)
+VOICE_MESSAGES = {
+    "rep_rom_mean":  ("Go through full range", "Avoid overextending"),
+    "rep_vmin_mean": ("Going too deep", "Reach bottom position"),
+    "rep_vmax_mean": ("Extend fully at top", "Overextending"),
+    "trunk_tilt_mean": ("Stay upright", "Brace your core"),
+    "trunk_tilt_std":  ("", "Stop swinging"),
+    "rep_dur_mean":  ("Slow down", "Good tempo"),
+    "ecc_con_ratio": ("Control the way down", "Lowering too slow"),
+    "rep_rom_cv":    ("", "Keep range consistent"),
+    "rom_drop":      ("", "Fatigue detected"),
+    "asym_elbow_mean": ("", "Arms uneven"),
+    "asym_knee_mean":  ("", "Legs uneven"),
+    "body_line_mean":  ("Keep body straight", ""),
+}
+
+# Body parts to highlight in red for each issue
+BODY_PART_ISSUES = {
+    "rep_rom_mean": ["elbow", "wrist"],
+    "rep_vmin_mean": ["elbow", "wrist"],
+    "rep_vmax_mean": ["elbow", "wrist"],
+    "trunk_tilt_mean": ["shoulder", "hip"],
+    "trunk_tilt_std": ["shoulder", "hip"],
+    "rep_dur_mean": ["elbow"],
+    "ecc_con_ratio": ["elbow"],
+    "asym_elbow_mean": ["elbow"],
+    "asym_knee_mean": ["knee"],
+    "body_line_mean": ["shoulder", "hip", "ankle"],
+}
+
 
 # =============================== keypoints ===================================
 def pick_person(res, prev_center):
@@ -232,8 +262,29 @@ def clip_features(S, fps, primary):
 
 
 # ============================ scoring + feedback =============================
+def get_voice_feedback(issues, ref_ex, row, z_thr=1.5):
+    """Generate short voice feedback messages for TTS."""
+    if not issues:
+        return "Good form"
+    
+    voice_msgs = []
+    for col in issues[:2]:  # Limit to top 2 issues for voice
+        if col not in ref_ex or col not in row:
+            continue
+        med, mad = ref_ex[col]
+        z = (row[col] - med) / mad
+        low, high = VOICE_MESSAGES.get(col, ("", ""))
+        if z < -z_thr and low:
+            voice_msgs.append(low)
+        elif z > z_thr and high:
+            voice_msgs.append(high)
+    
+    return ". ".join(voice_msgs) if voice_msgs else "Good form"
+
+
 def explain(row, ref_ex, z_thr=1.5, top=3):
     out = []
+    issues = []  # Track which features have issues for highlighting
     for col, (low, high) in MESSAGES.items():
         if col not in ref_ex or col not in row:
             continue
@@ -241,9 +292,11 @@ def explain(row, ref_ex, z_thr=1.5, top=3):
         z = (row[col] - med) / mad
         if z < -z_thr and low:
             out.append((abs(z), low))
+            issues.append(col)
         if z > z_thr and high:
             out.append((abs(z), high))
-    return [m for _, m in sorted(out, reverse=True)[:top]]
+            issues.append(col)
+    return [m for _, m in sorted(out, reverse=True)[:top]], issues
 
 
 def analyze(kp, eff_fps, art, exercise, view):
@@ -277,10 +330,13 @@ def analyze(kp, eff_fps, art, exercise, view):
     rom_score = float(min(1.0, f["rep_rom_mean"] / ref_rom)) if ref_rom else 1.0
     w_cls, w_rom = art["weights"]
     score = 100 * (w_cls * p_good + w_rom * rom_score)
+    feedback, issues = explain(pd.Series(f), ref_ex)
     result = dict(
         exercise=exercise, view=view, score=round(score, 1), p_good=round(p_good, 3),
         rom_score=round(rom_score, 3), n_reps=len(reps),
-        feedback=explain(pd.Series(f), ref_ex) or ["Form looks consistent with good reps."],
+        feedback=feedback or ["Form looks consistent with good reps."],
+        issues=issues,  # Track which features have issues
+        voice_feedback=get_voice_feedback(issues, ref_ex, pd.Series(f)),
         reps=[dict(rep=i + 1, rom_deg=round(r["rom"], 1), min_deg=round(r["vmin"], 1),
                    max_deg=round(r["vmax"], 1), seconds=round(r["dur"], 2)) for i, r in enumerate(reps)],
         pose_quality=dict(near_side=meta["near"], near_side_confidence=round(meta["conf_near"], 3),
@@ -290,7 +346,21 @@ def analyze(kp, eff_fps, art, exercise, view):
 
 
 # ================================ rendering ==================================
-def render(video_in, video_out, kp, stride, result, S, reps, primary, show=False):
+def get_body_part_indices(part_name, near_side):
+    """Map body part names to keypoint indices based on near side."""
+    side_idx = SIDES[near_side]
+    mapping = {
+        "shoulder": side_idx["sh"],
+        "elbow": side_idx["el"],
+        "wrist": side_idx["wr"],
+        "hip": side_idx["hip"],
+        "knee": side_idx["kn"],
+        "ankle": side_idx["an"],
+    }
+    return mapping.get(part_name, None)
+
+
+def render(video_in, video_out, kp, stride, result, S, reps, primary, show=False, enable_voice=False, correction_video=None):
     import cv2
     cap = cv2.VideoCapture(str(video_in))
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
@@ -302,6 +372,34 @@ def render(video_in, video_out, kp, stride, result, S, reps, primary, show=False
     col = (80, 200, 80) if sc >= 70 else ((0, 165, 255) if sc >= 50 else (60, 60, 230))
     wrap_w = max(18, int(W / (22 * fs)))
     fb_lines = [ln for m in result["feedback"] for ln in textwrap.wrap("- " + m, wrap_w)]
+    
+    # Get body parts to highlight in red based on issues
+    issues = result.get("issues", [])
+    red_parts = set()
+    for issue in issues:
+        if issue in BODY_PART_ISSUES:
+            red_parts.update(BODY_PART_ISSUES[issue])
+    
+    # Initialize TTS if enabled
+    tts_engine = None
+    if enable_voice:
+        try:
+            import pyttsx3
+            tts_engine = pyttsx3.init()
+            tts_engine.setProperty('rate', 150)  # Slower speech rate
+        except ImportError:
+            print("Warning: pyttsx3 not installed. Voice feedback disabled.")
+            enable_voice = False
+    
+    last_voice_time = 0
+    voice_interval = 2.0  # Seconds between voice messages
+    
+    # Initialize correction video if provided
+    cap_corr = None
+    if correction_video and Path(correction_video).exists():
+        cap_corr = cv2.VideoCapture(str(correction_video))
+        print(f"[coach] Loaded correction video: {correction_video}")
+    
     if show:
         scale = min(1.0, 900 / H)
         cv2.namedWindow("coach", cv2.WINDOW_NORMAL)
@@ -313,12 +411,43 @@ def render(video_in, video_out, kp, stride, result, S, reps, primary, show=False
             break
         k = min(idx // stride, len(kp) - 1)
         pts = kp[k]
+        
+        # Determine near side from keypoints confidence
+        cL = pts[list(SIDES["L"].values()), 2].mean()
+        cR = pts[list(SIDES["R"].values()), 2].mean()
+        near = "L" if cL >= cR else "R"
+        
+        # Draw skeleton with red highlighting for problematic parts
         for a, b in SKELETON:
             if pts[a, 2] > KP_CONF_MIN and pts[b, 2] > KP_CONF_MIN:
-                cv2.line(frame, tuple(int(v) for v in pts[a, :2]), tuple(int(v) for v in pts[b, :2]), (255, 160, 0), th + 1)
+                # Check if either endpoint is a problematic body part
+                line_color = (255, 160, 0)  # Default orange
+                line_thickness = th + 1
+                
+                # Map keypoint indices to body part names
+                part_names = {}
+                for part_name in red_parts:
+                    idx_part = get_body_part_indices(part_name, near)
+                    if idx_part is not None and (a == idx_part or b == idx_part):
+                        line_color = (0, 0, 255)  # Red for problematic
+                        line_thickness = th + 3
+                
+                cv2.line(frame, tuple(int(v) for v in pts[a, :2]), tuple(int(v) for v in pts[b, :2]), 
+                        line_color, line_thickness)
+        
         for j in range(17):
             if pts[j, 2] > KP_CONF_MIN:
-                cv2.circle(frame, tuple(int(v) for v in pts[j, :2]), th + 2, (0, 255, 255), -1)
+                # Check if this keypoint is a problematic body part
+                circle_color = (0, 255, 255)  # Default yellow
+                circle_radius = th + 2
+                
+                for part_name in red_parts:
+                    idx_part = get_body_part_indices(part_name, near)
+                    if idx_part is not None and j == idx_part:
+                        circle_color = (0, 0, 255)  # Red for problematic
+                        circle_radius = th + 4
+                
+                cv2.circle(frame, tuple(int(v) for v in pts[j, :2]), circle_radius, circle_color, -1)
 
         done = sum(1 for r in reps if r["end"] <= k)
         live_ang = S[primary][k] if k < len(S[primary]) else float("nan")
@@ -335,6 +464,35 @@ def render(video_in, video_out, kp, stride, result, S, reps, primary, show=False
                     cv2.FONT_HERSHEY_SIMPLEX, fs * 1.1, col, th + 1)
         cv2.putText(frame, f"Reps: {done}/{result['n_reps']}   {primary}: {live_ang:.0f}{unit}", (12, int(110 * fs)),
                     cv2.FONT_HERSHEY_SIMPLEX, fs * 0.8, (0, 255, 255), th)
+        
+        # Voice feedback indicator
+        if enable_voice and result.get("voice_feedback"):
+            current_time = idx / fps
+            if current_time - last_voice_time > voice_interval and sc < 70:
+                voice_msg = result["voice_feedback"]
+                cv2.putText(frame, f"VOICE: {voice_msg}", (12, int(140 * fs)),
+                            cv2.FONT_HERSHEY_SIMPLEX, fs * 0.7, (255, 255, 0), th)
+                if tts_engine:
+                    tts_engine.say(voice_msg)
+                    tts_engine.runAndWait()
+                last_voice_time = current_time
+        
+        # Correction video overlay (picture-in-picture)
+        if cap_corr and sc < 70:
+            ok_corr, frame_corr = cap_corr.read()
+            if ok_corr:
+                # Resize correction video to small corner overlay
+                corr_w, corr_h = int(W * 0.3), int(H * 0.3)
+                frame_corr = cv2.resize(frame_corr, (corr_w, corr_h))
+                # Position in top-right corner
+                x_offset = W - corr_w - 10
+                y_offset = ph + 10
+                # Add border and label
+                cv2.rectangle(frame, (x_offset - 2, y_offset - 2), (x_offset + corr_w + 2, y_offset + corr_h + 25), (0, 255, 0), 2)
+                frame[y_offset:y_offset + corr_h, x_offset:x_offset + corr_w] = frame_corr
+                cv2.putText(frame, "CORRECT FORM", (x_offset, y_offset + corr_h + 18),
+                            cv2.FONT_HERSHEY_SIMPLEX, fs * 0.5, (0, 255, 0), max(1, th - 1))
+        
         # feedback at the bottom
         if fb_lines:
             lh = int(30 * fs)
@@ -352,8 +510,12 @@ def render(video_in, video_out, kp, stride, result, S, reps, primary, show=False
                 break
         idx += 1
     cap.release(); out.release()
+    if cap_corr:
+        cap_corr.release()
     if show:
         cv2.destroyAllWindows()
+    if tts_engine:
+        tts_engine.stop()
 
 
 # =================================== main ====================================
@@ -381,6 +543,8 @@ def main():
     ap.add_argument("--out", default=None, help="output video path (default: <video>_coach.mp4)")
     ap.add_argument("--no-cache", action="store_true", help="recompute keypoints even if a cache file exists")
     ap.add_argument("--show", action="store_true", help="also play the annotated video in a window (Esc to stop)")
+    ap.add_argument("--voice", action="store_true", help="enable voice feedback for corrections")
+    ap.add_argument("--correction-video", default=None, help="path to correction video to display alongside")
     a = ap.parse_args()
 
     art = load_artifacts(a.artifacts)
@@ -401,7 +565,7 @@ def main():
 
     out_video = Path(a.out) if a.out else vid.with_name(vid.stem + "_coach.mp4")
     out_json = out_video.with_suffix(".json")
-    render(a.video, out_video, kp, FRAME_STRIDE, result, S, reps, art["primary"][a.exercise], a.show)
+    render(a.video, out_video, kp, FRAME_STRIDE, result, S, reps, art["primary"][a.exercise], a.show, a.voice, a.correction_video)
     out_json.write_text(json.dumps(result, indent=2))
 
     print("\n================ RESULT ================")
@@ -413,6 +577,8 @@ def main():
     print("Feedback:")
     for m in result["feedback"]:
         print("  -", m)
+    if a.voice:
+        print(f"Voice Feedback: {result.get('voice_feedback', 'N/A')}")
     print(f"\nSaved: {out_video}\n       {out_json}")
 
 

@@ -58,3 +58,10 @@ desktop.ini
 
 # Logs
 *.log
+.venv/
+__pycache__/
+*.npz
+*_coach*.mp4
+*_voice_*.wav
+artifacts/
+resultats_*/

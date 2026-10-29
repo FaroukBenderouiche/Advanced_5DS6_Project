@@ -80,6 +80,7 @@ def classify_exercise(kp, fps, model_path="models/exercise_classifier.joblib", m
 
 def analyze_form(video_path, exercise, view, kp, fps, stride,
                  coach_artifacts="artifacts/form_model.joblib", 
+                 yolo_weights="yolo11m-pose.pt", show=False, enable_voice=False, correction_video=None):
                  yolo_weights="yolo11m-pose.pt", show=False, voice=False):
     """Run AI coach analysis on the video."""
     print(f"\n[Pipeline] Step 3: Analyzing form with AI Coach...")
@@ -170,7 +171,7 @@ def analyze_form(video_path, exercise, view, kp, fps, stride,
     
     print(f"\n[Pipeline] Step 4: Rendering annotated video...")
     render(video_path, out_video, kp, stride, result, S, reps, 
-           art["primary"][exercise], show)
+           art["primary"][exercise], show, enable_voice, correction_video)
     
     # Save JSON
     out_json.write_text(json.dumps(result, indent=2))
@@ -230,9 +231,17 @@ Examples:
     parser.add_argument("--show", action="store_true",
                        help="Display annotated video while processing")
     parser.add_argument("--voice", action="store_true",
+                       help="Enable voice feedback for corrections")
+    parser.add_argument("--correction-video", default=None,
+                       help="Path to correction video to display alongside")
                        help="Enable causal, non-blocking voice coaching for push-ups")
     parser.add_argument("--no-cache", action="store_true",
                        help="Recompute keypoints even if cache exists")
+    parser.add_argument("--agent", choices=["ml", "rules"], default="ml",
+                       help="ml = trained form model (default); rules = deterministic rule-based "
+                            "agent (red/green skeleton, voice, similar-exercise report) for tricep / bicep_curl")
+    parser.add_argument("--split-screen", action="store_true",
+                       help="(--agent rules) video shows correct form on top and wrong form below")
     
     args = parser.parse_args()
     
@@ -257,6 +266,21 @@ Examples:
         # Step 2: Classify exercise
         exercise, confidence = classify_exercise(kp, fps, args.model, args.min_conf)
         
+        # Step 3 (optional): deterministic rule-based agent (form_agent.py)
+        if args.agent == "rules":
+            import form_agent
+            if exercise in form_agent.PROFILES and args.view in ("side", "front"):
+                cmd = ["form_agent.py", str(video_path), "--exercise", exercise,
+                       "--view", args.view, "--weights", args.yolo_weights]
+                if args.split_screen:
+                    cmd.append("--split-screen")
+                sys.argv = cmd
+                form_agent.main()
+                return
+            print(f"\n[Pipeline] Rule-based agent supports {sorted(form_agent.PROFILES)} "
+                  f"with view side/front; got exercise '{exercise}', view '{args.view}'. "
+                  f"Falling back to the ML coach.")
+
         # Step 3: Analyze form with coach
         result, out_video, out_json = analyze_form(
             str(video_path), exercise, args.view, kp, fps, stride,
