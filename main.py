@@ -80,8 +80,7 @@ def classify_exercise(kp, fps, model_path="models/exercise_classifier.joblib", m
 
 def analyze_form(video_path, exercise, view, kp, fps, stride,
                  coach_artifacts="artifacts/form_model.joblib", 
-                 yolo_weights="yolo11m-pose.pt", show=False, enable_voice=False, correction_video=None):
-                 yolo_weights="yolo11m-pose.pt", show=False, voice=False):
+                 yolo_weights="yolo11m-pose.pt", show=False,  voice=False ,enable_voice=False, correction_video=None):
     """Run AI coach analysis on the video."""
     print(f"\n[Pipeline] Step 3: Analyzing form with AI Coach...")
 
@@ -234,7 +233,7 @@ Examples:
                        help="Enable voice feedback for corrections")
     parser.add_argument("--correction-video", default=None,
                        help="Path to correction video to display alongside")
-                       help="Enable causal, non-blocking voice coaching for push-ups")
+                    #    help="Enable causal, non-blocking voice coaching for push-ups")
     parser.add_argument("--no-cache", action="store_true",
                        help="Recompute keypoints even if cache exists")
     parser.add_argument("--agent", choices=["ml", "rules"], default="ml",

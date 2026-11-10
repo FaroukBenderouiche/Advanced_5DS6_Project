@@ -6,3 +6,8 @@ pandas
 joblib
 scikit-learn==1.7.2
 pyttsx3
+
+# Real-time phone streaming server (server_realtime.py) + test client
+fastapi
+uvicorn[standard]
+websockets

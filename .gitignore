@@ -65,3 +65,22 @@ __pycache__/
 *_voice_*.wav
 artifacts/
 resultats_*/
+
+*.txt
+
+# Videos and generated reports
+videos/
+
+# Serena local configuration
+.serena/
+
+# Temporary project files
+project_files.txt
+project_summary_full.txt
+project_tree.txt
+test_debug.txt
+test_output.txt
+
+# NumPy keypoints and arrays
+*.npy
+*.npz
